@@ -219,7 +219,7 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
         index=["Kelas", "Genus"], columns="Stasiun", values="Kelimpahan", aggfunc="sum", fill_value=0
     )
     # Pastikan setiap sel adalah bilangan bulat sesuai ROUND Excel
-    pivot_int = pivot.applymap(round_excel)
+    pivot_int = pivot.map(round_excel)
     totals = {s: int(pivot_int[s].sum()) if s in pivot_int.columns else 0 for s in stasiuns}
 
     row_idx = 7
