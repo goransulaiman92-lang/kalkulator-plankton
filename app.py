@@ -214,11 +214,10 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
             for col in range(col_pi2, col_pi2 + n_st):
                 ws.cell(row=r, column=col).border = BORDER_ALL
 
-    # Pivot menggunakan kelimpahan yang sudah dibulatkan (int) per spesies
     pivot = df_jenis.pivot_table(
         index=["Kelas", "Genus"], columns="Stasiun", values="Kelimpahan", aggfunc="sum", fill_value=0
     )
-    # Pastikan setiap sel adalah bilangan bulat sesuai ROUND Excel
+    # Sudah diperbaiki: menggunakan .map() (kompatibel pandas terbaru)
     pivot_int = pivot.map(round_excel)
     totals = {s: int(pivot_int[s].sum()) if s in pivot_int.columns else 0 for s in stasiuns}
 
@@ -266,7 +265,6 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
                     c_p2.border = BORDER_ALL
             row_idx += 1
 
-    # Baris Ringkasan Indeks Ekologi
     summary_defs = [
         ("Jumlah Taksa", "#,##0"),
         (f"Kelimpahan ({satuan_label})", "#,##0"),
@@ -312,8 +310,8 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
     auto_fit_columns(ws)
 
 
-def build_sheet_hit(wb, sheet_name, df_jenis, params):
-    """Membuat sheet 'Fito hit' atau 'Zoo hit' dengan tabel parameter & cacahan bergaris rapi."""
+def build_sheet_hit(wb, sheet_name, df_jenis, jenis_label, params_map):
+    """Membuat sheet 'Fito hit' atau 'Zoo hit' dengan parameter berbeda untuk setiap kode stasiun."""
     ws = wb.create_sheet(title=sheet_name)
     stasiuns = sorted(df_jenis["Stasiun"].unique().tolist())
     n_st = len(stasiuns)
@@ -328,12 +326,6 @@ def build_sheet_hit(wb, sheet_name, df_jenis, params):
     for col in range(1, 4):
         ws.cell(row=1, column=col).border = BORDER_ALL
 
-    param_rows = [
-        ("L (panjang strip, mm)", params["L"]),
-        ("D (kedalaman strip, mm)", params["D"]),
-        ("W (lebar setiap strip, mm)", params["W"]),
-        ("S (jumlah strip yg dicacah)", params["S"]),
-    ]
     for i, st_id in enumerate(stasiuns):
         c = ws.cell(row=2, column=4 + i, value=st_id)
         c.font = FONT_HEADER
@@ -341,15 +333,22 @@ def build_sheet_hit(wb, sheet_name, df_jenis, params):
         c.alignment = ALIGN_CENTER
         c.border = BORDER_ALL
 
-    for idx, (label, val) in enumerate(param_rows, start=3):
+    param_labels_1 = [
+        ("L (panjang strip, mm)", "L"),
+        ("D (kedalaman strip, mm)", "D"),
+        ("W (lebar setiap strip, mm)", "W"),
+        ("S (jumlah strip yg dicacah)", "S"),
+    ]
+    for idx, (label, key) in enumerate(param_labels_1, start=3):
         ws.cell(row=idx, column=1, value=label).font = FONT_DATA
         ws.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=2)
         c_eq = ws.cell(row=idx, column=3, value="=")
         c_eq.alignment = ALIGN_CENTER
         for col in range(1, 4):
             ws.cell(row=idx, column=col).border = BORDER_ALL
-        for i in range(n_st):
-            cv = ws.cell(row=idx, column=4 + i, value=val)
+        for i, st_id in enumerate(stasiuns):
+            p = params_map.get((st_id, jenis_label), {})
+            cv = ws.cell(row=idx, column=4 + i, value=p.get(key, 0))
             cv.font = FONT_DATA
             cv.alignment = ALIGN_RIGHT
             cv.border = BORDER_ALL
@@ -364,11 +363,6 @@ def build_sheet_hit(wb, sheet_name, df_jenis, params):
     for col in range(1, 4):
         ws.cell(row=8, column=col).border = BORDER_ALL
 
-    param_rows2 = [
-        ("Volume air yang disaring (Vd)", params["Vd"]),
-        ("Volume air tersaring (Vt)", params["Vt"]),
-        ("Faktor pengencer (fp)", params["fp"]),
-    ]
     for i, st_id in enumerate(stasiuns):
         c = ws.cell(row=9, column=4 + i, value=st_id)
         c.font = FONT_HEADER
@@ -376,15 +370,21 @@ def build_sheet_hit(wb, sheet_name, df_jenis, params):
         c.alignment = ALIGN_CENTER
         c.border = BORDER_ALL
 
-    for idx, (label, val) in enumerate(param_rows2, start=10):
+    param_labels_2 = [
+        ("Volume air yang disaring (Vd)", "Vd"),
+        ("Volume air tersaring (Vt)", "Vt"),
+        ("Faktor pengencer (fp)", "fp"),
+    ]
+    for idx, (label, key) in enumerate(param_labels_2, start=10):
         ws.cell(row=idx, column=1, value=label).font = FONT_DATA
         ws.merge_cells(start_row=idx, start_column=1, end_row=idx, end_column=2)
         c_eq = ws.cell(row=idx, column=3, value="=")
         c_eq.alignment = ALIGN_CENTER
         for col in range(1, 4):
             ws.cell(row=idx, column=col).border = BORDER_ALL
-        for i in range(n_st):
-            cv = ws.cell(row=idx, column=4 + i, value=val)
+        for i, st_id in enumerate(stasiuns):
+            p = params_map.get((st_id, jenis_label), {})
+            cv = ws.cell(row=idx, column=4 + i, value=p.get(key, 0))
             cv.font = FONT_DATA
             cv.alignment = ALIGN_RIGHT
             cv.border = BORDER_ALL
@@ -436,38 +436,28 @@ def build_sheet_hit(wb, sheet_name, df_jenis, params):
 # ==========================================
 if "data_input" not in st.session_state:
     st.session_state.data_input = []
+if "params_per_stasiun" not in st.session_state:
+    st.session_state.params_per_stasiun = {}
 if "hasil_worms" not in st.session_state:
     st.session_state.hasil_worms = None
 
 db_genus = load_genus_db()
 
 # ==========================================
-# 4. SIDEBAR: PARAMETER & API WoRMS
+# 4. SIDEBAR: KATEGORI, DEFAULT & API WoRMS
 # ==========================================
 with st.sidebar:
-    st.header("⚙️ Pengaturan & Parameter")
+    st.header("⚙️ Pengaturan Umum")
     jenis_aktif = st.radio("Kategori Organisme", ["Fitoplankton", "Zooplankton", "Bentos"])
 
     if jenis_aktif == "Bentos":
-        metode = "Bentos (Luas Area)"
-        st.subheader("Parameter Luas Sampling Bentos")
-        luas_area = st.number_input("Luas bukaan grab/transect (m²)", value=0.05, step=0.01, format="%.3f")
-        jumlah_ulangan = st.number_input("Jumlah ulangan grab", value=1, min_value=1, step=1)
-        L, D, W, s_strip, Vd, Vt, fp = 20.0, 1.0, 1.0, 15.0, 0.05, 50.0, 1.0
+        metode_aktif = "Bentos (Luas Area)"
     else:
-        metode = st.selectbox("Metode Pencacahan", ["Strip SRC", "Sensus SRC (1 mL)"])
-        st.subheader("Parameter Rumus Plankton")
-        L = st.number_input("Panjang Strip (L) mm", value=20.0, step=1.0)
-        D = st.number_input("Kedalaman Strip (D) mm", value=1.0, step=0.5)
-        W = st.number_input("Lebar Strip (W) mm", value=1.0, step=0.5)
-        s_strip = st.number_input(
-            "Jumlah Strip (s)",
-            value=15.0 if jenis_aktif == "Fitoplankton" else 100.0,
-            step=1.0
-        )
-        Vd = st.number_input("Volume Disaring (Vd) L/m³", value=0.05, step=0.01, format="%.3f")
-        Vt = st.number_input("Volume Tersaring (Vt) mL", value=50.0, step=1.0)
-        fp = st.number_input("Faktor Pengenceran (fp)", value=1.0, step=0.5)
+        metode_aktif = st.selectbox("Metode Pencacahan", ["Strip SRC", "Sensus SRC (1 mL)"])
+        st.caption("Ukuran dasar SRC (berlaku untuk semua stasiun):")
+        L_def = st.number_input("Panjang Strip (L) mm", value=20.0, step=1.0)
+        D_def = st.number_input("Kedalaman Strip (D) mm", value=1.0, step=0.5)
+        W_def = st.number_input("Lebar Strip (W) mm", value=1.0, step=0.5)
 
     st.divider()
     st.header("🌐 Cari Genus Baru di WoRMS")
@@ -498,74 +488,150 @@ with st.sidebar:
             st.error(hw["pesan"])
 
 # ==========================================
-# 5. HALAMAN UTAMA: FORM INPUT
+# 5. HALAMAN UTAMA: PARAMETER PER STASIUN & FORM INPUT
 # ==========================================
 st.title("🔬 Kalkulator & Input Data Plankton / Bentos")
-st.caption("Ketik beberapa huruf pada kolom Genus untuk tebakan otomatis dari database lokal. Hasil kelimpahan otomatis dibulatkan ke bilangan bulat tanpa koma sesuai standar Excel.")
+st.caption("Setiap **Kode Stasiun** kini dapat memiliki nilai **Vd, Vt, fp, dan Jumlah Strip (S)** yang berbeda-beda. Cukup ubah kode stasiun lalu atur parameternya sebelum klik **Tambah Data**.")
+
+# Input Kode Stasiun aktif (di luar form agar parameter stasiun langsung terbaca)
+stasiun_input = st.text_input("📍 Kode Stasiun Aktif", value="2884").strip()
+key_param = (stasiun_input, jenis_aktif)
+
+# Ambil nilai tersimpan untuk stasiun ini jika sudah pernah diinput
+saved_p = st.session_state.params_per_stasiun.get(key_param, {})
+
+with st.expander(f"⚙️ Atur Parameter Khusus Stasiun **{stasiun_input}** ({jenis_aktif})", expanded=True):
+    if jenis_aktif == "Bentos":
+        pc1, pc2 = st.columns(2)
+        with pc1:
+            luas_st = st.number_input("Luas bukaan grab/transect (m²)", value=float(saved_p.get("luas_area", 0.05)), step=0.01, format="%.3f", key=f"luas_{stasiun_input}_{jenis_aktif}")
+        with pc2:
+            ulangan_st = st.number_input("Jumlah ulangan grab", value=int(saved_p.get("jumlah_ulangan", 1)), min_value=1, step=1, key=f"ul_{stasiun_input}_{jenis_aktif}")
+        current_params = {
+            "metode": metode_aktif, "luas_area": luas_st, "jumlah_ulangan": ulangan_st,
+            "L": 20.0, "D": 1.0, "W": 1.0, "S": 15.0, "Vd": 0.05, "Vt": 50.0, "fp": 1.0
+        }
+    else:
+        pc1, pc2, pc3, pc4 = st.columns(4)
+        with pc1:
+            s_val = st.number_input(
+                "Jumlah Strip (S)",
+                value=float(saved_p.get("S", 15.0 if jenis_aktif == "Fitoplankton" else 100.0)),
+                step=1.0,
+                key=f"S_{stasiun_input}_{jenis_aktif}"
+            )
+        with pc2:
+            vd_val = st.number_input(
+                "Volume Disaring (Vd) L/m³",
+                value=float(saved_p.get("Vd", 0.05)),
+                step=0.01,
+                format="%.3f",
+                key=f"Vd_{stasiun_input}_{jenis_aktif}"
+            )
+        with pc3:
+            vt_val = st.number_input(
+                "Volume Tersaring (Vt) mL",
+                value=float(saved_p.get("Vt", 50.0)),
+                step=1.0,
+                key=f"Vt_{stasiun_input}_{jenis_aktif}"
+            )
+        with pc4:
+            fp_val = st.number_input(
+                "Faktor Pengencer (fp)",
+                value=float(saved_p.get("fp", 1.0)),
+                step=0.5,
+                key=f"fp_{stasiun_input}_{jenis_aktif}"
+            )
+        current_params = {
+            "metode": metode_aktif,
+            "L": L_def, "D": D_def, "W": W_def,
+            "S": s_val, "Vd": vd_val, "Vt": vt_val, "fp": fp_val
+        }
+
+# Simpan otomatis parameter stasiun aktif
+st.session_state.params_per_stasiun[key_param] = current_params
 
 filtered_db = db_genus[db_genus["Jenis"] == jenis_aktif].copy()
 filtered_db["Label"] = filtered_db["Genus"] + "  —  [" + filtered_db["Kelas"] + "]"
 opsi_genus = filtered_db["Label"].tolist()
 
 with st.form("form_input_organisme", clear_on_submit=True):
-    col1, col2, col3, col4 = st.columns([1.2, 2.8, 1, 1])
+    col1, col2, col3 = st.columns([3, 1, 1])
     with col1:
-        stasiun = st.text_input("Kode Stasiun", value="2884")
-    with col2:
         pilihan_label = st.selectbox(
             f"Cari & Pilih Genus ({jenis_aktif})",
             options=opsi_genus,
             index=None,
             placeholder="Ketik beberapa huruf..."
         )
-    with col3:
+    with col2:
         jumlah = st.number_input("Jumlah (n)", min_value=1, step=1, value=1)
-    with col4:
+    with col3:
         st.write("")
         st.write("")
         tambah_btn = st.form_submit_button("➕ Tambah Data", use_container_width=True)
 
     if tambah_btn:
-        if pilihan_label is None:
+        if not stasiun_input:
+            st.error("Isi Kode Stasiun terlebih dahulu.")
+        elif pilihan_label is None:
             st.error("Silakan pilih genus terlebih dahulu.")
         else:
             row_info = filtered_db[filtered_db["Label"] == pilihan_label].iloc[0]
+            st.session_state.params_per_stasiun[key_param] = current_params
             st.session_state.data_input.append({
-                "Stasiun": stasiun.strip(),
+                "Stasiun": stasiun_input,
                 "Jenis": jenis_aktif,
                 "Kelas": row_info["Kelas"],
                 "Genus": row_info["Genus"],
                 "n (Tercacah)": jumlah
             })
-            st.success(f"Ditambahkan: {row_info['Genus']} ({jumlah}) di Stasiun {stasiun}")
+            st.success(f"Ditambahkan: {row_info['Genus']} ({jumlah}) di Stasiun {stasiun_input}")
 
 # ==========================================
-# 6. KALKULASI, TAMPILAN & EXPORT EXCEL
+# 6. KALKULASI PER STASIUN & EXPORT EXCEL
 # ==========================================
+def hitung_faktor_stasiun(st_id, jenis):
+    p = st.session_state.params_per_stasiun.get((st_id, jenis), {})
+    if jenis == "Bentos":
+        luas = p.get("luas_area", 0.05)
+        ul = p.get("jumlah_ulangan", 1)
+        return 1.0 / (luas * ul)
+    else:
+        if p.get("metode") == "Sensus SRC (1 mL)":
+            vol_obs_ml = 1.0
+        else:
+            L_v = p.get("L", 20.0)
+            D_v = p.get("D", 1.0)
+            W_v = p.get("W", 1.0)
+            S_v = p.get("S", 15.0)
+            vol_obs_ml = (L_v * D_v * W_v * S_v) / 1000.0
+        Vd_v = p.get("Vd", 0.05)
+        Vt_v = p.get("Vt", 50.0)
+        fp_v = p.get("fp", 1.0)
+        return (Vt_v / (vol_obs_ml * Vd_v)) * fp_v
+
 if st.session_state.data_input:
     df_raw = pd.DataFrame(st.session_state.data_input)
     df_grouped = df_raw.groupby(["Stasiun", "Jenis", "Kelas", "Genus"], as_index=False)["n (Tercacah)"].sum()
 
-    if jenis_aktif == "Bentos":
-        faktor = 1.0 / (luas_area * jumlah_ulangan)
-        satuan = "ind/m²"
-    else:
-        if metode == "Sensus SRC (1 mL)":
-            vol_obs_ml = 1.0
-        else:
-            vol_obs_ml = (L * D * W * s_strip) / 1000.0
-        faktor = (Vt / (vol_obs_ml * Vd)) * fp
-        satuan = "ind/sat.Vd"
-
-    # Pembulatan bulat penuh per spesies menggunakan ROUND_HALF_UP (sesuai Excel)
-    df_grouped["Kelimpahan"] = df_grouped["n (Tercacah)"].apply(lambda n: round_excel(n * faktor))
+    # Hitung faktor pengali dan kelimpahan unik untuk setiap stasiun
+    df_grouped["Faktor Pengali"] = df_grouped.apply(
+        lambda r: hitung_faktor_stasiun(r["Stasiun"], r["Jenis"]), axis=1
+    )
+    df_grouped["Kelimpahan"] = df_grouped.apply(
+        lambda r: round_excel(r["n (Tercacah)"] * r["Faktor Pengali"]), axis=1
+    )
 
     rekap_list = []
-    for stasiun_id, grp in df_grouped.groupby("Stasiun"):
+    for (stasiun_id, jns), grp in df_grouped.groupby(["Stasiun", "Jenis"]):
         abund = grp["Kelimpahan"].values
         abund = abund[abund > 0]
         S = int(len(abund))
         N_tot = int(abund.sum())
+        faktor_st = float(grp["Faktor Pengali"].iloc[0])
+        p_info = st.session_state.params_per_stasiun.get((stasiun_id, jns), {})
+
         if N_tot > 0 and S > 0:
             pi = abund / N_tot
             H = -np.sum(pi * np.log(pi))
@@ -577,10 +643,15 @@ if st.session_state.data_input:
 
         rekap_list.append({
             "Stasiun": stasiun_id,
-            "S (Spesies)": S,
-            "n (Total Tercacah)": int(grp["n (Tercacah)"].sum()),
-            "Faktor Pengali": round(faktor, 2),
-            f"Kelimpahan Total ({satuan})": N_tot,
+            "Jenis": jns,
+            "S (Strip)": p_info.get("S", "-"),
+            "Vd": p_info.get("Vd", "-"),
+            "Vt": p_info.get("Vt", "-"),
+            "fp": p_info.get("fp", "-"),
+            "Jumlah Taksa": S,
+            "n (Tercacah)": int(grp["n (Tercacah)"].sum()),
+            "Faktor Pengali": round(faktor_st, 2),
+            "Kelimpahan Total": N_tot,
             "H' (Shannon)": round(float(H), 4),
             "E (Keseragaman)": round(float(E), 4),
             "C (Dominansi)": round(float(C), 4),
@@ -601,16 +672,15 @@ if st.session_state.data_input:
     buf_hitung = BytesIO()
     wb_hit = openpyxl.Workbook()
     wb_hit.remove(wb_hit.active)
-    params_dict = {"L": L, "D": D, "W": W, "S": s_strip, "Vd": Vd, "Vt": Vt, "fp": fp}
 
     df_fito = df_grouped[df_grouped["Jenis"] == "Fitoplankton"]
     df_zoo = df_grouped[df_grouped["Jenis"] == "Zooplankton"]
 
     if not df_fito.empty:
-        build_sheet_hit(wb_hit, "Fito hit", df_fito, params_dict)
+        build_sheet_hit(wb_hit, "Fito hit", df_fito, "Fitoplankton", st.session_state.params_per_stasiun)
         build_sheet_ni(wb_hit, "ni hit fito", df_fito, "Fitoplankton", include_calc_cols=True)
     if not df_zoo.empty:
-        build_sheet_hit(wb_hit, "Zoo hit", df_zoo, params_dict)
+        build_sheet_hit(wb_hit, "Zoo hit", df_zoo, "Zooplankton", st.session_state.params_per_stasiun)
         build_sheet_ni(wb_hit, "ni hit zoo", df_zoo, "Zooplankton", include_calc_cols=True)
     if df_fito.empty and df_zoo.empty:
         wb_hit.create_sheet(title="Data")
@@ -649,6 +719,7 @@ if st.session_state.data_input:
     with col_del:
         if st.button("🗑️ Kosongkan", use_container_width=True):
             st.session_state.data_input = []
+            st.session_state.params_per_stasiun = {}
             st.rerun()
 else:
     st.info("Belum ada data yang diinput. Gunakan form di atas untuk mulai memasukkan hasil identifikasi.")
