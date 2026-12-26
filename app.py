@@ -10,11 +10,19 @@ from openpyxl.styles import Font, Alignment, Border, Side, PatternFill
 from openpyxl.cell.rich_text import CellRichText, TextBlock
 from openpyxl.cell.text import InlineFont
 from openpyxl.utils import get_column_letter
+from decimal import Decimal, ROUND_HALF_UP
 
 # --- KONFIGURASI HALAMAN ---
 st.set_page_config(page_title="Kalkulator Plankton & Bentos", layout="wide")
 
 DB_FILE = "database_genus.csv"
+
+# ==========================================
+# FUNGSI PEMBULATAN STANDAR EXCEL (HALF UP)
+# ==========================================
+def round_excel(val):
+    """Membulatkan angka seperti rumus ROUND(x, 0) di Excel (0.5 dibulatkan ke atas)."""
+    return int(Decimal(str(val)).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
 # ==========================================
 # 1. FUNGSI DATABASE GENUS & API WoRMS
@@ -81,24 +89,17 @@ def cari_takson_worms(nama_genus):
 # 2. FUNGSI FORMATTING ILMIAH & TABEL EXCEL
 # ==========================================
 def format_nama_ilmiah(nama):
-    """
-    Memformat nama genus sesuai kaidah ilmiah:
-    - Nama genus dicetak miring (italic) & huruf kapital di awal (misal: Chaetoceros)
-    - Akhiran sp., spp., cf., (stadia), Larva, dll. dicetak tegak.
-    """
+    """Nama genus dicetak miring (italic) huruf kapital awal; akhiran sp./spp./(stadia) tegak."""
     nama = str(nama).strip()
     f_italic = InlineFont(rFont="Calibri", sz=10, i=True)
     f_regular = InlineFont(rFont="Calibri", sz=10, i=False)
 
-    # Jika berupa stadia/larva (bukan nama genus binomial langsung)
     if nama.lower().startswith("larva") or nama.lower().startswith("nauplius"):
         return CellRichText([TextBlock(f_regular, nama)])
 
-    # Pisahkan nama ilmiah dengan akhiran seperti sp., spp., (sp1)
     match = re.match(r"^([A-Za-z\-]+)(\s+.*)?$", nama)
     if match:
         genus_part = match.group(1)
-        # Kapitalisasi huruf pertama genus
         genus_part = genus_part[0].upper() + genus_part[1:].lower()
         suffix_part = match.group(2) or ""
         blocks = [TextBlock(f_italic, genus_part)]
@@ -108,16 +109,15 @@ def format_nama_ilmiah(nama):
 
     return CellRichText([TextBlock(f_regular, nama)])
 
-# Gaya border, warna, dan alignment yang dipakai ulang
 thin_side = Side(border_style="thin", color="000000")
 double_side = Side(border_style="double", color="000000")
 
 BORDER_ALL = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
 BORDER_SUMMARY_BOTTOM = Border(left=thin_side, right=thin_side, top=thin_side, bottom=double_side)
 
-FILL_HEADER = PatternFill("solid", fgColor="1F4E78")   # Biru tua elegan
-FILL_CLASS = PatternFill("solid", fgColor="D9E1F2")    # Biru abu muda untuk Kelas
-FILL_SUMMARY = PatternFill("solid", fgColor="F2F2F2")  # Abu sangat muda untuk ringkasan
+FILL_HEADER = PatternFill("solid", fgColor="1F4E78")
+FILL_CLASS = PatternFill("solid", fgColor="D9E1F2")
+FILL_SUMMARY = PatternFill("solid", fgColor="F2F2F2")
 
 FONT_TITLE = Font(name="Calibri", size=12, bold=True)
 FONT_SUBTITLE = Font(name="Calibri", size=10, bold=True)
@@ -132,7 +132,6 @@ ALIGN_LEFT = Alignment(horizontal="left", vertical="center")
 ALIGN_RIGHT = Alignment(horizontal="right", vertical="center")
 
 def auto_fit_columns(ws, min_width=10, max_width=38):
-    """Menyesuaikan lebar semua kolom secara otomatis agar rapi dan tidak terpotong."""
     for col_idx in range(1, ws.max_column + 1):
         col_letter = get_column_letter(col_idx)
         max_len = min_width
@@ -145,12 +144,11 @@ def auto_fit_columns(ws, min_width=10, max_width=38):
         ws.column_dimensions[col_letter].width = min(max_len + 3, max_width)
 
 def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True):
-    """Membuat sheet 'ni hit fito/zoo' atau laporan bersih 'Fito/Zoo' dengan tabel bergaris rapi."""
+    """Membuat sheet 'ni hit fito/zoo' atau laporan bersih 'Fito/Zoo' tanpa angka di belakang koma."""
     ws = wb.create_sheet(title=sheet_name)
     stasiuns = sorted(df_jenis["Stasiun"].unique().tolist())
     n_st = len(stasiuns)
 
-    # Judul Laporan
     ws["A1"] = "HASIL ANALISIS LABORATORIUM"
     ws["A1"].font = FONT_TITLE
     ws["A2"] = "Kode Sampel"
@@ -162,7 +160,6 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
     ws["A4"] = f"Kelimpahan {jenis_label} ({satuan_label})"
     ws["A4"].font = FONT_SUBTITLE
 
-    # Header Tabel Utama
     ws.merge_cells("A5:A6")
     ws["A5"] = "ORGANISME"
     ws["A5"].font = FONT_HEADER
@@ -207,7 +204,6 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
             c2.fill = FILL_HEADER
             c2.alignment = ALIGN_CENTER
 
-    # Terapkan border pada header baris 5 & 6
     last_main_col = 1 + n_st
     for r in (5, 6):
         for col in range(1, last_main_col + 1):
@@ -218,15 +214,16 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
             for col in range(col_pi2, col_pi2 + n_st):
                 ws.cell(row=r, column=col).border = BORDER_ALL
 
-    # Isi Data Pivot per Kelas & Genus
+    # Pivot menggunakan kelimpahan yang sudah dibulatkan (int) per spesies
     pivot = df_jenis.pivot_table(
         index=["Kelas", "Genus"], columns="Stasiun", values="Kelimpahan", aggfunc="sum", fill_value=0
     )
-    totals = {s: pivot[s].sum() if s in pivot.columns else 0 for s in stasiuns}
+    # Pastikan setiap sel adalah bilangan bulat sesuai ROUND Excel
+    pivot_int = pivot.applymap(round_excel)
+    totals = {s: int(pivot_int[s].sum()) if s in pivot_int.columns else 0 for s in stasiuns}
 
     row_idx = 7
-    for kelas, grp in pivot.groupby(level=0):
-        # Baris Kelas
+    for kelas, grp in pivot_int.groupby(level=0):
         ws.cell(row=row_idx, column=1, value=str(kelas).upper()).font = FONT_CLASS
         for col in range(1, last_main_col + 1):
             cell = ws.cell(row=row_idx, column=col)
@@ -241,14 +238,13 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
                 ws.cell(row=row_idx, column=col).border = BORDER_ALL
         row_idx += 1
 
-        # Baris Genus (italic ilmiah)
         for (_, genus), vals in grp.iterrows():
             c_name = ws.cell(row=row_idx, column=1, value=format_nama_ilmiah(genus))
             c_name.alignment = ALIGN_LEFT
             c_name.border = BORDER_ALL
 
             for i, s in enumerate(stasiuns):
-                n_val = round(float(vals.get(s, 0)), 0)
+                n_val = int(vals.get(s, 0))
                 c_val = ws.cell(row=row_idx, column=2 + i, value=n_val)
                 c_val.font = FONT_DATA
                 c_val.number_format = "#,##0"
@@ -289,10 +285,10 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
         c_lbl.alignment = ALIGN_LEFT
 
         for i, s in enumerate(stasiuns):
-            col_vals = pivot[s].values if s in pivot.columns else np.array([])
+            col_vals = pivot_int[s].values if s in pivot_int.columns else np.array([])
             present = col_vals[col_vals > 0]
-            S = len(present)
-            N_tot = present.sum()
+            S = int(len(present))
+            N_tot = int(present.sum())
             if N_tot > 0 and S > 0:
                 pi = present / N_tot
                 H = -np.sum(pi * np.log(pi))
@@ -301,7 +297,7 @@ def build_sheet_ni(wb, sheet_name, df_jenis, jenis_label, include_calc_cols=True
             else:
                 H = E = C = 0.0
 
-            val_map = [S, round(N_tot, 0), round(H, 4), round(E, 4), round(C, 4)]
+            val_map = [S, N_tot, round(float(H), 6), round(float(E), 6), round(float(C), 6)]
             c_v = ws.cell(row=r, column=2 + i, value=val_map[offset])
             c_v.font = FONT_BOLD
             c_v.fill = FILL_SUMMARY
@@ -322,7 +318,6 @@ def build_sheet_hit(wb, sheet_name, df_jenis, params):
     stasiuns = sorted(df_jenis["Stasiun"].unique().tolist())
     n_st = len(stasiuns)
 
-    # Tabel Parameter No/mL
     ws["A1"] = "No/mL"
     ws["A1"].font = FONT_HEADER
     ws["A1"].fill = FILL_HEADER
@@ -359,7 +354,6 @@ def build_sheet_hit(wb, sheet_name, df_jenis, params):
             cv.alignment = ALIGN_RIGHT
             cv.border = BORDER_ALL
 
-    # Tabel Parameter Kelimpahan (ni)
     ws["A8"] = "Kelimpahan (ni)"
     ws["A8"].font = FONT_HEADER
     ws["A8"].fill = FILL_HEADER
@@ -395,7 +389,6 @@ def build_sheet_hit(wb, sheet_name, df_jenis, params):
             cv.alignment = ALIGN_RIGHT
             cv.border = BORDER_ALL
 
-    # Tabel Data Cacahan (C)
     pivot_c = df_jenis.pivot_table(
         index=["Kelas", "Genus"], columns="Stasiun", values="n (Tercacah)", aggfunc="sum", fill_value=0
     )
@@ -428,8 +421,8 @@ def build_sheet_hit(wb, sheet_name, df_jenis, params):
             c_name.alignment = ALIGN_LEFT
             c_name.border = BORDER_ALL
             for i, s in enumerate(stasiuns):
-                c_val = float(vals.get(s, 0))
-                cv = ws.cell(row=row_idx, column=2 + i, value=c_val if c_val > 0 else 0)
+                c_val = int(vals.get(s, 0))
+                cv = ws.cell(row=row_idx, column=2 + i, value=c_val)
                 cv.font = FONT_DATA
                 cv.number_format = "#,##0"
                 cv.alignment = ALIGN_RIGHT
@@ -508,7 +501,7 @@ with st.sidebar:
 # 5. HALAMAN UTAMA: FORM INPUT
 # ==========================================
 st.title("🔬 Kalkulator & Input Data Plankton / Bentos")
-st.caption("Ketik beberapa huruf pada kolom Genus untuk tebakan otomatis dari database lokal. Hasil Excel otomatis bergaris rapi dan mengikuti kaidah penulisan ilmiah (*italic*).")
+st.caption("Ketik beberapa huruf pada kolom Genus untuk tebakan otomatis dari database lokal. Hasil kelimpahan otomatis dibulatkan ke bilangan bulat tanpa koma sesuai standar Excel.")
 
 filtered_db = db_genus[db_genus["Jenis"] == jenis_aktif].copy()
 filtered_db["Label"] = filtered_db["Genus"] + "  —  [" + filtered_db["Kelas"] + "]"
@@ -564,14 +557,15 @@ if st.session_state.data_input:
         faktor = (Vt / (vol_obs_ml * Vd)) * fp
         satuan = "ind/sat.Vd"
 
-    df_grouped["Kelimpahan"] = (df_grouped["n (Tercacah)"] * faktor).round(2)
+    # Pembulatan bulat penuh per spesies menggunakan ROUND_HALF_UP (sesuai Excel)
+    df_grouped["Kelimpahan"] = df_grouped["n (Tercacah)"].apply(lambda n: round_excel(n * faktor))
 
     rekap_list = []
     for stasiun_id, grp in df_grouped.groupby("Stasiun"):
         abund = grp["Kelimpahan"].values
         abund = abund[abund > 0]
-        S = len(abund)
-        N_tot = abund.sum()
+        S = int(len(abund))
+        N_tot = int(abund.sum())
         if N_tot > 0 and S > 0:
             pi = abund / N_tot
             H = -np.sum(pi * np.log(pi))
@@ -586,11 +580,11 @@ if st.session_state.data_input:
             "S (Spesies)": S,
             "n (Total Tercacah)": int(grp["n (Tercacah)"].sum()),
             "Faktor Pengali": round(faktor, 2),
-            f"Kelimpahan Total ({satuan})": round(N_tot, 2),
-            "H' (Shannon)": round(H, 4),
-            "E (Keseragaman)": round(E, 4),
-            "C (Dominansi)": round(C, 4),
-            "d (Margalef)": round(d, 4)
+            f"Kelimpahan Total ({satuan})": N_tot,
+            "H' (Shannon)": round(float(H), 4),
+            "E (Keseragaman)": round(float(E), 4),
+            "C (Dominansi)": round(float(C), 4),
+            "d (Margalef)": round(float(d), 4)
         })
     df_indeks = pd.DataFrame(rekap_list)
 
@@ -603,7 +597,7 @@ if st.session_state.data_input:
     with tab3:
         st.dataframe(db_genus, use_container_width=True, hide_index=True)
 
-    # Siapkan File 1: Hitung Data Plankton (4 sheet)
+    # File 1: Hitung Data Plankton (4 sheet)
     buf_hitung = BytesIO()
     wb_hit = openpyxl.Workbook()
     wb_hit.remove(wb_hit.active)
@@ -622,7 +616,7 @@ if st.session_state.data_input:
         wb_hit.create_sheet(title="Data")
     wb_hit.save(buf_hitung)
 
-    # Siapkan File 2: Hasil Data Plankton (2 sheet)
+    # File 2: Hasil Data Plankton (2 sheet)
     buf_hasil = BytesIO()
     wb_has = openpyxl.Workbook()
     wb_has.remove(wb_has.active)
